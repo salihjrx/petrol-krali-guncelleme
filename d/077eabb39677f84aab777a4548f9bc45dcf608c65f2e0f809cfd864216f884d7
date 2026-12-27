@@ -1,0 +1,31 @@
+// Kendi kendine güncelleme: yeni sürümün listesine bakar, yalnız değişen dosyaları indirir, hepsi doğrulanınca yerine koyar.
+// Yarım kalan indirme oyuna dokunmaz; yerine koyma yarıda kesilirse sonraki açılışta baştan tamamlanır.
+const fs = require('fs'), path = require('path'), { createHash } = require('crypto');
+const ozet = b => createHash('sha256').update(b).digest('hex'), oku = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const yeniMi = (a, b) => { const p = s => String(s || '0').split('.').map(Number), x = p(a), y = p(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+const gecerli = m => m && /^\d+\.\d+\.\d+$/.test(m.surum) && m.dosyalar && Object.entries(m.dosyalar).every(([y, v]) => /^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/.test(y) && !['package.json', 'surum.json'].includes(y) && Array.isArray(v) && /^[0-9a-f]{64}$/.test(v[0]) && v[1] >= 0);
+// uyg: oyun dosyalarının klasörü, on: indirme klasörü
+function Guncelle({ url, uyg, on, getir, electron, durum = () => { }, sure = 4000, bekle = 20000 }) {
+  const yerel = () => oku(path.join(uyg, 'surum.json')) || { surum: '0.0.0', dosyalar: {} }, hazirF = path.join(on, 'hazir.json'); let iptal = false; const kes = new AbortController();
+  const eksik = (m, y) => Object.entries(m.dosyalar).filter(([ad, [h, n]]) => { if (y.dosyalar[ad]?.[0] !== h) return true; try { return fs.statSync(path.join(uyg, ad)).size !== n; } catch { return true; } });
+  function yerlestir() { // hazir.json varsa bütün dosyalar inmiş ve doğrulanmıştır
+    const m = oku(hazirF); if (!gecerli(m)) { fs.rmSync(hazirF, { force: true }); return null; }
+    if (!yeniMi(m.surum, yerel().surum)) { fs.rmSync(on, { recursive: true, force: true }); return null; } // araya daha yeni bir kurulum girmiş
+    const L = eksik(m, yerel()); let ana = false; for (const [ad, [h]] of L) { const k = path.join(on, h), v = path.join(uyg, ad); if (!fs.existsSync(k) || ozet(fs.readFileSync(k)) !== h) { fs.rmSync(hazirF, { force: true }); throw new Error('eksik: ' + ad); } }
+    for (const [ad, [h]] of L) { const v = path.join(uyg, ad); fs.mkdirSync(path.dirname(v), { recursive: true }); fs.copyFileSync(path.join(on, h), v + '.yeni'); fs.renameSync(v + '.yeni', v); if (ad.endsWith('.cjs')) ana = true; }
+    fs.writeFileSync(path.join(uyg, 'surum.json.yeni'), JSON.stringify(m)); fs.renameSync(path.join(uyg, 'surum.json.yeni'), path.join(uyg, 'surum.json')); fs.rmSync(on, { recursive: true, force: true }); return { surum: m.surum, ana };
+  }
+  const al = async (y, ms, say) => { const c = new AbortController(); let z = setTimeout(() => c.abort(), ms); const k = () => c.abort(); kes.signal.addEventListener('abort', k); try { const r = await getir(url + y, { signal: c.signal, cache: 'no-store' }); if (!r.ok) throw new Error(r.status + ' ' + y); if (!say) return Buffer.from(await r.arrayBuffer()); const P = [], o = r.body.getReader(); for (;;) { const { done, value } = await o.read(); if (done) return Buffer.concat(P); clearTimeout(z); z = setTimeout(() => c.abort(), ms); P.push(Buffer.from(value)); say(value.length); } } finally { clearTimeout(z); kes.signal.removeEventListener('abort', k); } };
+  async function calis() {
+    try { const y = yerlestir(); if (y) return y; } catch (e) { durum({ hata: String(e) }); }
+    let m; try { m = JSON.parse((await al('surum.json', sure)).toString('utf8')); } catch (e) { return { yok: 1, neden: String(e) }; }
+    if (!gecerli(m)) return { yok: 1, neden: 'liste bozuk' }; if (!yeniMi(m.surum, yerel().surum)) return { yok: 1 }; if (m.electron && m.electron !== electron) return { yok: 1, kurulum: m.surum };
+    try {
+      fs.mkdirSync(on, { recursive: true }); const g = new Map(eksik(m, yerel()).map(([, [h, n]]) => [h, n])), top = [...g.values()].reduce((a, b) => a + b, 0); let inen = 0; const bil = n => { inen += n; durum({ surum: m.surum, inen: Math.min(inen, top), top }); }; bil(0);
+      const L = [...g], isci = async () => { for (let x; !iptal && (x = L.shift());) { const [h, n] = x, f = path.join(on, h); if (fs.existsSync(f) && ozet(fs.readFileSync(f)) === h) { bil(n); continue; } for (let d = 0; ; d++) { const once = inen; try { const b = await al('d/' + h, bekle, bil); if (ozet(b) !== h) throw new Error('dosya bozuk indi'); fs.writeFileSync(f + '.yarim', b); fs.renameSync(f + '.yarim', f); break; } catch (e) { if (d > 1 || iptal) throw e; bil(once - inen); await new Promise(r => setTimeout(r, 800 * (d + 1))); } } } };
+      await Promise.all([isci(), isci(), isci(), isci()]); if (iptal) return { yok: 1, neden: 'atlandı' }; durum({ surum: m.surum, inen: top, top, kur: 1 }); fs.writeFileSync(hazirF + '.yeni', JSON.stringify(m)); fs.renameSync(hazirF + '.yeni', hazirF); return yerlestir() || { yok: 1 };
+    } catch (e) { return { yok: 1, neden: String(e) }; }
+  }
+  return { calis, atla: () => { iptal = true; kes.abort(); }, surum: () => yerel().surum };
+}
+module.exports = { Guncelle, gecerli, yeniMi };

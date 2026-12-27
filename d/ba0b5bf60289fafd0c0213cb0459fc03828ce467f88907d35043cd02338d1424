@@ -1,0 +1,31 @@
+// Petrol Kralı masaüstü penceresi (Electron)
+const { app, BrowserWindow, Menu, ipcMain, session } = require('electron'), path = require('path'), fs = require('fs'), P = require('./package.json'); // ad ve başlık paketten gelir: oyun ile toprak denemesi ayrı kayıt klasörü kullanır
+app.setName(P.productName); app.setPath('userData', path.join(app.getPath('appData'), P.productName));
+app.commandLine.appendSwitch('force_high_performance_gpu'); app.commandLine.appendSwitch('ignore-gpu-blocklist'); // iki ekran kartı varsa güçlü olanı seç
+const F = () => path.join(app.getPath('userData'), 'pencere.json'); let win, tam = true;
+if (!app.requestSingleInstanceLock()) app.quit(); else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(() => {
+    try { tam = JSON.parse(fs.readFileSync(F(), 'utf8')).tam !== false; } catch { }
+    Menu.setApplicationMenu(null); const izin = ['pointerLock', 'fullscreen', 'clipboard-sanitized-write', 'clipboard-read'];
+    session.defaultSession.setPermissionRequestHandler((w, p, cb) => cb(izin.includes(p))); session.defaultSession.setPermissionCheckHandler((w, p) => izin.includes(p));
+    win = new BrowserWindow({ width: 1280, height: 760, minWidth: 800, minHeight: 480, fullscreen: tam, show: false, backgroundColor: '#101214', title: P.baslik, icon: path.join(__dirname, 'simge.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
+    win.once('ready-to-show', () => { if (!tam) win.maximize(); win.show(); }); win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e, u) => { if (u !== win.webContents.getURL()) e.preventDefault(); });
+    const yaz = v => { tam = v; try { fs.writeFileSync(F(), JSON.stringify({ tam })); } catch { } win.webContents.send('tam', v); };
+    win.on('enter-full-screen', () => yaz(true)); win.on('leave-full-screen', () => yaz(false));
+    win.webContents.on('before-input-event', (e, k) => { if (k.type === 'keyDown' && !k.isAutoRepeat && (k.key === 'F11' || k.alt && k.key === 'Enter')) { e.preventDefault(); win.setFullScreen(!win.isFullScreen()); } if (k.alt && k.key === 'F4') { e.preventDefault(); win.close(); } });
+    // oyun kaydı: önce geçici dosyaya yazılır, sonra yerine geçer; açılıştaki hâli yedekte kalır
+    const K = path.join(app.getPath('userData'), 'kayit.json'), Y = path.join(app.getPath('userData'), 'kayit-yedek.json'), oku = f => { try { const t = fs.readFileSync(f, 'utf8'); JSON.parse(t); return t; } catch { return ''; } };
+    ipcMain.on('kayitOku', e => { const t = oku(K); if (t) try { fs.copyFileSync(K, Y); } catch { } e.returnValue = t || (fs.existsSync(K) ? oku(Y) : ''); });
+    ipcMain.on('kaydet', (e, t) => { try { if (!t) fs.rmSync(K, { force: true }); else { fs.writeFileSync(K + '.yeni', t); fs.renameSync(K + '.yeni', K); } e.returnValue = true; } catch { e.returnValue = false; } });
+    let sor = false, son = null; ipcMain.on('kapanisVar', () => { sor = true; }); ipcMain.on('kapat', () => { sor = false; win.close(); }); win.webContents.on('render-process-gone', () => { sor = false; });
+    win.on('close', e => { session.defaultSession.flushStorageData(); if (sor) { e.preventDefault(); if (!son) { son = setTimeout(() => win.destroy(), 4000); win.webContents.send('kapaniyor'); } } }); // oyun son kaydını yapsın; dört saniyede cevap gelmezse yine kapanır
+    ipcMain.on('tam', (e, v) => win.setFullScreen(!!v)); ipcMain.on('tamMi', e => { e.returnValue = win.isFullScreen(); }); ipcMain.on('cik', () => win.close());
+    let G = null; ipcMain.on('surum', e => { e.returnValue = G ? G.surum() : P.version; }); ipcMain.on('atla', () => G?.atla());
+    if (P.guncelleme) { // yeni sürüm varsa oyundan önce indirilir; internet yoksa ya da bir şey ters giderse eldeki sürüm açılır
+      const { net, app: u } = require('electron'); G = require('./guncelle.cjs').Guncelle({ url: process.env.PETROL_GUNCELLEME || P.guncelleme, uyg: __dirname, on: path.join(u.getPath('userData'), 'guncelleme'), electron: process.versions.electron, getir: (a, o) => net.fetch(a, o), durum: d => { if (!win.isDestroyed()) win.webContents.send('guncelleme', d); } });
+      win.loadFile(path.join(__dirname, 'guncelle.html')).catch(() => { }).then(() => G.calis()).catch(() => null).then(s => { if (win.isDestroyed()) return; if (s?.ana) { u.relaunch(); u.exit(0); return; } win.loadFile(path.join(__dirname, 'index.html')); });
+    } else win.loadFile(path.join(__dirname, 'index.html'));
+  });
+  app.on('window-all-closed', () => app.quit());
+}

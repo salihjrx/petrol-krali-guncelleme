@@ -1,0 +1,6 @@
+insan.bin ve insan_* dosyaları (tools/varlik-insan.mjs üretir)
+Hepsi CC0 1.0 (kamu malı):
+- npm ara3d-data 1.4.0: MakeHuman kökenli hedefler, ten dokuları, saç, göz, kaş, diş ve kıyafetler. Yapanlar: Data Collection AB, Joel Palmius, Jonas Hauquier ve MakeHuman topluluğu (Margaret Toigo, Elvaerwyn, culturalibre, RehmanPolanski, aethelraed, mindfront, wdg)
+- github makehumancommunity/mpfb2: hm08 temel ağ, oyun iskeleti ve ağırlıkları
+- github J-Ponzo/gltf-universal-animation-library: Quaternius, Universal Animation Library (Standard) hareketleri
+Kasket, takke, yazma, yelek, hırka, şalvar, etek, çizme, gözlük, sakal ve kumaş dokuları oyunun kendi kodudur.
